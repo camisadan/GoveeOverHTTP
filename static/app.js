@@ -35,13 +35,18 @@ async function requestJson(url, options = {}) {
     return data;
 }
 
-async function sendCommand(url) {
-    try {
-        const data = await requestJson(url);
-        printcout(data.message || "Command completed.");
-    } catch (error) {
-        printcout(`ERROR: ${error.message}`);
-    }
+let commandQueue = Promise.resolve();
+
+function sendCommand(url) {
+    commandQueue = commandQueue.then(async () => {
+        try {
+            const data = await requestJson(url);
+            printcout(data.message || "Command completed.");
+        } catch (error) {
+            printcout(`ERROR: ${error.message}`);
+        }
+    });
+    return commandQueue;
 }
 
 async function loadDevice() {
