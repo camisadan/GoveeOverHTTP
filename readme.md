@@ -118,11 +118,17 @@ The adapter discovers the writable GATT characteristic by handle on each
 connection and selects write-with-response when supported, falling back to
 write-without-response. It does not assume the old `gatttool` utility exists.
 
-**Model compatibility is not guaranteed.** The old library documented H6127,
-H6139 and H6159. Its packet format is retained for continuity, but each device
-model/firmware needs a real-device test. `ble_info` is read-only and should be
-run before sending commands. Use the light's actual advertising address, not a
-guessed/static MAC.
+**Model compatibility is not guaranteed.** The original GoveeOverHTTP notes
+identify H613E lights, while the old dependency only documented H6127, H6139
+and H6159. The packet format is retained for continuity, but H613E firmware
+compatibility still needs a real-device test. `ble_info` is read-only and
+should be run before sending commands. Use the light's actual advertising
+address, not a guessed/static MAC.
+
+The dependency source was inspected before removal: its runtime used Bleak
+already, while its setup notes referred to legacy `hcitool scan`. This project
+now owns the Bleak transport and packet encoding directly; it does not shell
+out to `gatttool` or `hcitool`.
 
 ## Configuration
 
@@ -143,3 +149,4 @@ Environment variables override the JSON values:
 - `GOVEE_BLE_TIMEOUT` (1-120 seconds)
 - `GOH_CONFIG` (alternate config path)
 - `HOST`, `PORT`, `LOG_LEVEL`
+- `BLEAK_DBUS_AUTH_UID` (only when Docker user-namespace remapping requires a host-visible D-Bus UID)
