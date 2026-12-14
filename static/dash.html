@@ -24,6 +24,17 @@
                 <h1 class="mt-4">Available Interfaces</h1>
                 <p>Currently connected to: <a id="hostname"></a></p>
 
+                <div class="mb-4">
+                    <label for="deviceMac" class="form-label">Bluetooth device MAC</label>
+                    <div class="input-group">
+                        <input class="form-control" id="deviceMac" type="text"
+                            value="A4:C1:38:F9:07:B2" placeholder="AA:BB:CC:DD:EE:FF"
+                            autocomplete="off" spellcheck="false" maxlength="17">
+                        <button class="btn btn-outline-primary" id="saveDevice" type="button">Use device</button>
+                    </div>
+                    <div class="form-text" id="deviceStatus">Default device from config.json.</div>
+                </div>
+
 
                 <div class="mb-3 form-check">
                     <input class="form-check-input" type="checkbox" id="powerState">
