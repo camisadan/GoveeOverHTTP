@@ -26,6 +26,20 @@ class PacketEncodingTests(unittest.TestCase):
         self.assert_valid_packet(on)
         self.assert_valid_packet(off)
 
+    def test_known_legacy_packet_vectors(self) -> None:
+        self.assertEqual(
+            encode_power(True),
+            bytes.fromhex("33 01 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 33"),
+        )
+        self.assertEqual(
+            encode_power(False),
+            bytes.fromhex("33 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 32"),
+        )
+        self.assertEqual(
+            encode_color((255, 0, 0)),
+            bytes.fromhex("33 05 02 FF 00 00 00 FF AE 54 00 00 00 00 00 00 00 00 00 CE"),
+        )
+
     def test_brightness_packet(self) -> None:
         packet = encode_brightness(50)
         self.assertEqual(packet[:3], bytes((0x33, 0x04, 128)))
