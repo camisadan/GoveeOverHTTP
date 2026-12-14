@@ -13,6 +13,7 @@ services:
     environment:
       HOST: "0.0.0.0"
       PORT: "8585"
+      LOG_LEVEL: "${LOG_LEVEL:-INFO}"
       GOVEE_MAC: "${GOVEE_MAC:-}"
       GOVEE_CHARACTERISTIC_HANDLE: "${GOVEE_CHARACTERISTIC_HANDLE:-0x0014}"
       GOVEE_BLE_TIMEOUT: "${GOVEE_BLE_TIMEOUT:-15}"
