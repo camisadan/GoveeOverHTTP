@@ -1,69 +1,111 @@
-// Firstly, cosmetics.
-const hostnameElement = document.getElementById("hostname")
+// GoveeOverHTTP dashboard.
+
+const hostnameElement = document.getElementById("hostname");
 const title = document.getElementById("title");
-const cout = document.getElementById("commandoutput"); // The programmers yearn for cout
-
-title.innerText = `G.O.H. @ ${window.location.host}`
-
-hostnameElement.innerText = window.location.host
-cout.innerText = ""
-cout.innerText += "[Info] Command output will appear here."
-
-// Now.. stuff.
+const cout = document.getElementById("commandoutput");
 const colourPicker = document.getElementById("colourPicker");
 const powerState = document.getElementById("powerState");
 const brightnessSlider = document.getElementById("brightnessSlider");
+const deviceMac = document.getElementById("deviceMac");
+const saveDevice = document.getElementById("saveDevice");
+const deviceStatus = document.getElementById("deviceStatus");
 
-function printcout(text) {
-    cout.innerText = `[RESPONSE] ${text}\n` + cout.innerText // cursed.
+title.innerText = `G.O.H. @ ${window.location.host}`;
+hostnameElement.innerText = window.location.host;
+cout.innerText = "[Info] Command output will appear here.";
+
+function printcout(message) {
+    cout.innerText = `[RESPONSE] ${message}\n` + cout.innerText;
 }
 
+async function requestJson(url, options = {}) {
+    const response = await fetch(url, options);
+    let data;
+
+    try {
+        data = await response.json();
+    } catch {
+        throw new Error(`HTTP ${response.status}: invalid server response`);
+    }
+
+    if (!response.ok || data.ok === false) {
+        throw new Error(data.message || `HTTP ${response.status}`);
+    }
+
+    return data;
+}
+
+async function sendCommand(url) {
+    try {
+        const data = await requestJson(url);
+        printcout(data.message || "Command completed.");
+    } catch (error) {
+        printcout(`ERROR: ${error.message}`);
+    }
+}
+
+async function loadDevice() {
+    try {
+        const data = await requestJson("/goh/api/device");
+        deviceMac.value = data.address || "A4:C1:38:F9:07:B2";
+        deviceStatus.textContent = data.connected
+            ? `Connected to ${data.address}`
+            : `Selected device: ${data.address || "not configured"}`;
+    } catch (error) {
+        deviceStatus.textContent = `Could not load device: ${error.message}`;
+    }
+}
+
+saveDevice.addEventListener("click", async () => {
+    const address = deviceMac.value.trim();
+    saveDevice.disabled = true;
+    deviceStatus.textContent = "Saving device…";
+
+    try {
+        const data = await requestJson("/goh/api/device", {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ address })
+        });
+        deviceMac.value = data.address;
+        deviceStatus.textContent = data.message;
+        printcout(data.message);
+    } catch (error) {
+        deviceStatus.textContent = error.message;
+        printcout(`ERROR: ${error.message}`);
+    } finally {
+        saveDevice.disabled = false;
+    }
+});
+
 function hexToRgb(hex) {
-    hex = hex.replace(/^#/, "");
-    let bigint = parseInt(hex, 16);
-    let r = (bigint >> 16) & 255;
-    let g = (bigint >> 8) & 255;
-    let b = bigint & 255;
-    return { r, g, b };
+    const value = Number.parseInt(hex.replace(/^#/, ""), 16);
+    return {
+        r: (value >> 16) & 255,
+        g: (value >> 8) & 255,
+        b: value & 255
+    };
 }
 
 let colourTimeout;
-
 colourPicker.addEventListener("input", () => {
     clearTimeout(colourTimeout);
-
     colourTimeout = setTimeout(() => {
         const rgb = hexToRgb(colourPicker.value);
-
-
-        fetch(`/goh/api/set_colour?rgb=${rgb.r}-${rgb.g}-${rgb.b}`)
-            .then(res => res.json())
-            .then(data => {
-                printcout(data.message);
-            })
-            .catch(err => console.error("Fetch error:", err));
-    }, 200);
+        sendCommand(`/goh/api/set_colour?rgb=${rgb.r}-${rgb.g}-${rgb.b}`);
+    }, 250);
 });
 
-powerState.addEventListener("input", () => {
-    const state = powerState.checked;
-
-    const req = fetch(`/goh/api/set_power?state=${String(state)}`)
-        .then(res => res.json())
-        .then(data => {
-            printcout(data.message);
-        });
-
-})
+powerState.addEventListener("change", () => {
+    sendCommand(`/goh/api/set_power?state=${String(powerState.checked)}`);
+});
 
 let brightnessTimeout;
 brightnessSlider.addEventListener("input", () => {
     clearTimeout(brightnessTimeout);
     brightnessTimeout = setTimeout(() => {
-        fetch(`/goh/api/set_brightness?percent=${brightnessSlider.value}`)
-            .then(res => res.json())
-            .then(data => {
-                printcout(data.message);
-            });
-    }, 200);
+        sendCommand(`/goh/api/set_brightness?percent=${brightnessSlider.value}`);
+    }, 250);
 });
+
+loadDevice();
