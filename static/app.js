@@ -210,7 +210,7 @@ function setHueFromPointer(event) {
     const dy = event.clientY - centerY;
     const distance = Math.hypot(dx, dy);
     const outerRadius = Math.min(rect.width, rect.height) / 2;
-    const innerRadius = outerRadius * 0.43;
+    const innerRadius = outerRadius * 0.89;
 
     if (distance < innerRadius || distance > outerRadius) return;
 
