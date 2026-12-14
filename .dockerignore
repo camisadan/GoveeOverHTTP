@@ -10,3 +10,8 @@ __pycache__
 .ruff_cache
 .env
 config.json
+
+.coverage
+htmlcov
+.DS_Store
+node_modules
