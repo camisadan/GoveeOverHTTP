@@ -10,6 +10,7 @@ import asyncio
 from collections.abc import Sequence
 
 from bleak import BleakClient
+from bleak.exc import BleakError
 
 
 class GoveeBLEError(RuntimeError):
@@ -115,66 +116,74 @@ class GoveeBLE:
 
     async def _write(self, packet: bytes) -> None:
         async with self._write_lock:
-            async with BleakClient(self.address, timeout=self.timeout) as client:
-                characteristic = None
-                writable_handles: list[str] = []
+            try:
+                async with BleakClient(self.address, timeout=self.timeout) as client:
+                    characteristic = None
+                    writable_handles: list[str] = []
 
-                for service in client.services:
-                    for candidate in service.characteristics:
-                        properties = candidate.properties
-                        if "write" in properties or "write-without-response" in properties:
-                            writable_handles.append(
-                                f"0x{candidate.handle:04X} ({candidate.uuid})"
-                            )
-                        if candidate.handle == self.characteristic_handle:
-                            characteristic = candidate
+                    for service in client.services:
+                        for candidate in service.characteristics:
+                            properties = candidate.properties
+                            if "write" in properties or "write-without-response" in properties:
+                                writable_handles.append(
+                                    f"0x{candidate.handle:04X} ({candidate.uuid})"
+                                )
+                            if candidate.handle == self.characteristic_handle:
+                                characteristic = candidate
 
-                if characteristic is None:
-                    available = ", ".join(writable_handles) or "none"
-                    raise GoveeBLEError(
-                        f"Writable characteristic handle 0x{self.characteristic_handle:04X} "
-                        f"was not found on {self.address}. Writable handles: {available}"
-                    )
+                    if characteristic is None:
+                        available = ", ".join(writable_handles) or "none"
+                        raise GoveeBLEError(
+                            f"Writable characteristic handle 0x{self.characteristic_handle:04X} "
+                            f"was not found on {self.address}. Writable handles: {available}"
+                        )
 
-                properties = characteristic.properties
-                if "write" in properties:
-                    response = True
-                elif "write-without-response" in properties:
-                    response = False
-                else:
-                    raise GoveeBLEError(
-                        f"Characteristic 0x{self.characteristic_handle:04X} is not writable"
-                    )
+                    properties = characteristic.properties
+                    if "write" in properties:
+                        response = True
+                    elif "write-without-response" in properties:
+                        response = False
+                    else:
+                        raise GoveeBLEError(
+                            f"Characteristic 0x{self.characteristic_handle:04X} is not writable"
+                        )
 
-                await client.write_gatt_char(characteristic, packet, response=response)
+                    await client.write_gatt_char(characteristic, packet, response=response)
+            except GoveeBLEError:
+                raise
+            except (BleakError, OSError, asyncio.TimeoutError) as exc:
+                raise GoveeBLEError(f"BLE write failed for {self.address}: {exc}") from exc
 
     async def describe(self) -> dict[str, object]:
         """Connect and report GATT services without sending a command."""
-        async with BleakClient(self.address, timeout=self.timeout) as client:
-            services = []
-            for service in client.services:
-                characteristics = []
-                for characteristic in service.characteristics:
-                    characteristics.append(
+        try:
+            async with BleakClient(self.address, timeout=self.timeout) as client:
+                services = []
+                for service in client.services:
+                    characteristics = []
+                    for characteristic in service.characteristics:
+                        characteristics.append(
+                            {
+                                "uuid": characteristic.uuid,
+                                "handle": characteristic.handle,
+                                "properties": list(characteristic.properties),
+                            }
+                        )
+                    services.append(
                         {
-                            "uuid": characteristic.uuid,
-                            "handle": characteristic.handle,
-                            "properties": list(characteristic.properties),
+                            "uuid": service.uuid,
+                            "handle": service.handle,
+                            "characteristics": characteristics,
                         }
                     )
-                services.append(
-                    {
-                        "uuid": service.uuid,
-                        "handle": service.handle,
-                        "characteristics": characteristics,
-                    }
-                )
-            return {
-                "address": self.address,
-                "connected": bool(client.is_connected),
-                "target_handle": self.characteristic_handle,
-                "services": services,
-            }
+                return {
+                    "address": self.address,
+                    "connected": bool(client.is_connected),
+                    "target_handle": self.characteristic_handle,
+                    "services": services,
+                }
+        except (BleakError, OSError, asyncio.TimeoutError) as exc:
+            raise GoveeBLEError(f"BLE inspection failed for {self.address}: {exc}") from exc
 
     async def set_power(self, state: bool) -> None:
         await self._write(encode_power(state))
