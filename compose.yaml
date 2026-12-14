@@ -5,6 +5,9 @@ services:
       dockerfile: Dockerfile
     container_name: goveeoverhttp
     restart: unless-stopped
+    cap_add:
+      - NET_ADMIN
+      - NET_RAW
     ports:
       - "${GOH_PORT:-8585}:8585"
     environment:
@@ -16,4 +19,4 @@ services:
       DBUS_SYSTEM_BUS_ADDRESS: "unix:path=/run/dbus/system_bus_socket"
     volumes:
       - ./config.json:/app/config.json:ro
-      - /run/dbus/system_bus_socket:/run/dbus/system_bus_socket:ro
+      - /run/dbus:/run/dbus:ro
