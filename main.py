@@ -1,106 +1,218 @@
-# G.O.H
-# Joe Jagger
+"""GoveeOverHTTP application."""
 
-# External Imports
-from govee_api_ble import GoveeDevice
+from __future__ import annotations
+
 import json
+import logging
+import os
 from pathlib import Path
-from socket import gethostname
-from quart import Quart,request, jsonify,send_from_directory,redirect
+from typing import Any
+
+from quart import Quart, jsonify, request, send_from_directory
 from uvicorn import run
 
+from core.ble import GoveeBLE, GoveeBLEError
 
-# Internal Imports
-from core.utils import str2bool
+BASE_DIR = Path(__file__).resolve().parent
+STATIC_DIR = BASE_DIR / "static"
+CONFIG_FILE = Path(os.getenv("GOH_CONFIG", str(BASE_DIR / "config.json")))
+
+logging.basicConfig(
+    level=os.getenv("LOG_LEVEL", "INFO").upper(),
+    format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+)
+logger = logging.getLogger("goveeoverhttp")
 
 
-app = Quart(__name__)
+def load_config() -> dict[str, Any]:
+    """Load JSON config, allowing environment variables to override it."""
+    config: dict[str, Any] = {}
+    if CONFIG_FILE.exists():
+        try:
+            loaded = json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            raise RuntimeError(f"Could not read {CONFIG_FILE}: {exc}") from exc
+        if not isinstance(loaded, dict):
+            raise RuntimeError(f"{CONFIG_FILE} must contain a JSON object")
+        config = loaded
 
-CONFIG = json.loads(Path("./config.json").read_text("utf-8"))
+    config["govee_mac"] = os.getenv("GOVEE_MAC", config.get("govee_mac", ""))
+    config["characteristic_handle"] = os.getenv(
+        "GOVEE_CHARACTERISTIC_HANDLE",
+        str(config.get("characteristic_handle", "0x0014")),
+    )
+    config["ble_timeout"] = os.getenv(
+        "GOVEE_BLE_TIMEOUT",
+        str(config.get("ble_timeout", "15")),
+    )
+    return config
 
 
+CONFIG = load_config()
+app = Quart(__name__, static_folder=str(STATIC_DIR), static_url_path="/static")
+device: GoveeBLE | None = None
 
 try:
-    device = GoveeDevice(CONFIG.get("govee_mac"))
-except Exception as e:
-    print(f"[FATAL] Failed to initalize Govee BLE API Device: {e}")
-    exit(1)
+    mac = str(CONFIG.get("govee_mac", "")).strip()
+    if mac:
+        handle_value = CONFIG.get("characteristic_handle", "0x0014")
+        handle = int(str(handle_value), 0)
+        timeout = float(CONFIG.get("ble_timeout", "15"))
+        if not 1 <= timeout <= 120:
+            raise ValueError("GOVEE_BLE_TIMEOUT must be between 1 and 120 seconds")
+        device = GoveeBLE(mac, characteristic_handle=handle, timeout=timeout)
+except (TypeError, ValueError) as exc:
+    raise RuntimeError(f"Invalid Govee configuration: {exc}") from exc
 
+
+def get_device() -> GoveeBLE:
+    if device is None:
+        raise GoveeBLEError(
+            "No Govee address configured. Set govee_mac in config.json or GOVEE_MAC."
+        )
+    return device
+
+
+def parse_rgb(value: str | None) -> list[int]:
+    if not value:
+        raise ValueError("Please pass ?rgb=R-G-B (each value 0-255)")
+    try:
+        rgb = [int(part, 10) for part in value.split("-")]
+    except ValueError as exc:
+        raise ValueError("RGB must contain three integer values separated by dashes") from exc
+    if len(rgb) != 3:
+        raise ValueError("RGB must contain exactly three values")
+    if any(value < 0 or value > 255 for value in rgb):
+        raise ValueError("RGB values must be between 0 and 255")
+    return rgb
+
+
+def parse_segments(value: str | None) -> list[int] | None:
+    if value is None or value == "":
+        return None
+    try:
+        segments = [int(part, 10) for part in value.split("-")]
+    except ValueError as exc:
+        raise ValueError("Segments must be integer indexes separated by dashes") from exc
+    if not segments:
+        raise ValueError("At least one segment is required")
+    if any(segment < 0 or segment > 14 for segment in segments):
+        raise ValueError("Segments must be between 0 and 14")
+    return segments
+
+
+def parse_bool(value: str | None) -> bool:
+    if value is None or value.lower() not in ("true", "false"):
+        raise ValueError("Please pass ?state=true or ?state=false")
+    return value.lower() == "true"
+
+
+def parse_brightness(value: str | None) -> int:
+    if value is None or value == "":
+        raise ValueError("Please pass ?percent=0-100")
+    try:
+        brightness = int(value, 10)
+    except ValueError as exc:
+        raise ValueError("Brightness must be an integer between 0 and 100") from exc
+    if not 0 <= brightness <= 100:
+        raise ValueError("Brightness must be between 0 and 100")
+    return brightness
+
+
+def error_response(message: str, status: int):
+    return jsonify({"message": message, "ok": False}), status
 
 
 @app.get("/")
 async def dash():
-    return await send_from_directory(Path("./static"),"dash.html")
+    return await send_from_directory(STATIC_DIR, "dash.html")
+
+
+@app.get("/healthz")
+async def health():
+    return jsonify(
+        {
+            "ok": True,
+            "service": "GoveeOverHTTP",
+            "configured": device is not None,
+        }
+    )
+
+
+@app.get("/goh/api/ble_info")
+async def ble_info():
+    """Connect without writing and report discovered GATT characteristics."""
+    try:
+        info = await get_device().describe()
+        return jsonify({"ok": True, **info})
+    except (GoveeBLEError, OSError) as exc:
+        logger.warning("BLE inspection failed: %s", exc)
+        return error_response(str(exc), 503)
+    except Exception:
+        logger.exception("Unexpected BLE inspection failure")
+        return error_response("BLE inspection failed. Check service logs.", 500)
+
 
 @app.get("/goh/api/set_power")
 async def set_power():
-    state = str2bool(request.args.get("state","false"))
     try:
-        device.setPower(state)
-        return jsonify({
-            "message":f"Set lights to {state} successfully."
-        })
-    except Exception as e:
-        print(f"ERROR: {e}")
-        return jsonify({
-            "message":"Internal server error. Check STDOUT."
-        })
+        state = parse_bool(request.args.get("state"))
+        await get_device().set_power(state)
+        return jsonify({"ok": True, "message": f"Set lights to {state} successfully."})
+    except ValueError as exc:
+        return error_response(str(exc), 400)
+    except (GoveeBLEError, OSError) as exc:
+        logger.warning("Power command failed: %s", exc)
+        return error_response(str(exc), 503)
+    except Exception:
+        logger.exception("Unexpected power command failure")
+        return error_response("Internal server error. Check service logs.", 500)
+
 
 @app.get("/goh/api/set_brightness")
 async def set_brightness():
-    percent = request.args.get("percent",None)
-
-    if not percent:
-        return jsonify({
-            "message":"Please pass ?percent=0-100"
-        })
-
     try:
-        device.setBrightness(int(percent))
-
-        return jsonify({
-            "message":f"Set lights to {percent} successfully."
-        })
-    except Exception as e:
-        print(f"ERROR: {e}")
-        return jsonify({
-            "message":"Internal server error. Check STDOUT."
-        })
+        percent = parse_brightness(request.args.get("percent"))
+        await get_device().set_brightness(percent)
+        return jsonify({"ok": True, "message": f"Set brightness to {percent}% successfully."})
+    except ValueError as exc:
+        return error_response(str(exc), 400)
+    except (GoveeBLEError, OSError) as exc:
+        logger.warning("Brightness command failed: %s", exc)
+        return error_response(str(exc), 503)
+    except Exception:
+        logger.exception("Unexpected brightness command failure")
+        return error_response("Internal server error. Check service logs.", 500)
 
 
 @app.get("/goh/api/set_colour")
 async def set_colour():
-    rgb = request.args.get("rgb",None)
-    segments = request.args.get("segments",None)
-
-    if not rgb:
-        return jsonify({
-            "message":"Please pass ?rgb=rgb-values-here"
-        })
-    if segments:
-        segments = [int(x) for x in segments.split("-")]
-
-    rgb = [int(x) for x in rgb.split("-")]
-
-    if len(rgb) != 3:
-        return jsonify({
-            "message":"Failed to split rgb internally. Ensure '000-000-000' layout."
-        })
-
     try:
-        if not segments:
-            device.setColor(c=rgb)
-        else:
-            device.setColor(c=rgb,segment=segments)
-        return jsonify({
-            "message":f"Set lights to {rgb} successfully."
-        })
-    except Exception as e:
-        print(f"ERROR: {e}")
-        return jsonify({
-            "message":"Internal server error. Check STDOUT."
-        })
+        rgb = parse_rgb(request.args.get("rgb"))
+        segments = parse_segments(request.args.get("segments"))
+        await get_device().set_color(rgb, segments)
+        return jsonify(
+            {
+                "ok": True,
+                "message": f"Set lights to RGB {rgb} successfully.",
+            }
+        )
+    except ValueError as exc:
+        return error_response(str(exc), 400)
+    except (GoveeBLEError, OSError) as exc:
+        logger.warning("Colour command failed: %s", exc)
+        return error_response(str(exc), 503)
+    except Exception:
+        logger.exception("Unexpected colour command failure")
+        return error_response("Internal server error. Check service logs.", 500)
+
 
 if __name__ == "__main__":
-    print("GOH ASGI Starting.")
-    run("main:app",port=8585,host="0.0.0.0",workers=2)
+    logger.info("GoveeOverHTTP starting on %s:%s", os.getenv("HOST", "0.0.0.0"), os.getenv("PORT", "8585"))
+    run(
+        "main:app",
+        host=os.getenv("HOST", "0.0.0.0"),
+        port=int(os.getenv("PORT", "8585")),
+        workers=1,
+        reload=False,
+    )
