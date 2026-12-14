@@ -12,8 +12,9 @@ system D-Bus running. Docker Desktop on macOS/Windows does not expose a host
 Linux Bluetooth adapter to this container.
 
 1. Clone the repository and enter it.
-2. Keep the Govee MAC in `config.json`, or copy `.env.example` to `.env`
-   and set `GOVEE_MAC`.
+2. Copy `.env.example` to `.env` only if you need environment overrides.
+   The first start seeds the persistent data volume from the bundled
+   `config.json` (default MAC: `A4:C1:38:F9:07:B2`).
 3. Build and start:
 
 ```sh
@@ -21,10 +22,16 @@ docker compose up -d --build
 docker compose logs -f
 ```
 
-The Compose service mounts the host's `/run/dbus` socket read-only and adds
-`NET_ADMIN` and `NET_RAW` for Bluetooth adapter access. It does not use
+The Compose service mounts the host's `/run/dbus` socket read-only, stores its
+editable configuration in the named `goh-data` volume, and adds `NET_ADMIN`
+and `NET_RAW` for Bluetooth adapter access. It does not use
 `privileged: true`, host networking, `gatttool`, or a container-side Bluetooth
 daemon. The adapter and BlueZ remain on the host.
+
+Change the selected device MAC in the dashboard; it is saved into the persistent
+volume and applies immediately without restarting the container. The UI starts
+with the MAC from the bundled `config.json`. An explicit `GOVEE_MAC`
+environment variable overrides the saved MAC on startup.
 
 The container runs as root because host D-Bus/BlueZ permissions are host-side
 and user-namespace remapping can cause D-Bus authentication failures. With
@@ -45,6 +52,20 @@ GOH_PORT=8585
 
 `GOVEE_MAC` is optional when `config.json` already contains `govee_mac`.
 Do not publish this unauthenticated API directly to the Internet.
+
+## Published image
+
+Every push to `main` runs the tests and publishes
+`ghcr.io/camisadan/goveeoverhttp:latest`. Version tags (`v*`) and commit-SHA
+tags are published too. Pull it with:
+
+```sh
+docker pull ghcr.io/camisadan/goveeoverhttp:latest
+```
+
+The GitHub Actions workflow builds `linux/amd64` and `linux/arm64` images.
+The first publication may create the GHCR package as private; make the package
+public in GitHub Packages settings to allow unauthenticated pulls.
 
 ## Local Python
 
@@ -79,12 +100,19 @@ port. Check logs with `docker compose logs -f goveeoverhttp`.
 
 ## HTTP API
 
+The dashboard includes a Bluetooth MAC selector. `GET /goh/api/device`
+returns the current target and `PUT /goh/api/device` with JSON
+`{"address":"AA:BB:CC:DD:EE:FF"}` changes and persists it without restarting.
+The BLE connection is held open between commands, with reconnect on link loss.
+
 All original endpoints remain available:
 
 | Endpoint | Parameters | Purpose |
 | --- | --- | --- |
 | `GET /healthz` | None | HTTP health check; does not touch Bluetooth |
-| `GET /goh/api/ble_info` | None | Connect and list discovered GATT services/characteristics |
+| `GET /goh/api/ble_info` | None | Connect and list discovered GATT services/characteristics | 
+| `GET /goh/api/device` | None | Current MAC and connection state |
+| `PUT /goh/api/device` | JSON `{"address":"AA:BB:CC:DD:EE:FF"}` | Change and persist the MAC |
 | `GET /goh/api/set_power` | `state=true` or `state=false` | Set power |
 | `GET /goh/api/set_brightness` | `percent=0..100` | Set brightness |
 | `GET /goh/api/set_colour` | `rgb=R-G-B`, optional `segments=0-1` | Set colour |
