@@ -1,79 +1,145 @@
-# A Govee BLE Web Wrapper
+# GoveeOverHTTP
 
-#### By Joe Jagger
-#### Govee Library by Cyprus Snodgrass
-##### https://pypi.org/project/govee-api-ble/
+A small HTTP API and dashboard for controlling Govee BLE lights. The service uses
+[Bleak](https://github.com/hbldh/bleak) directly and connects to Linux BlueZ over
+D-Bus. The former `govee_api_ble` package and its blocking event-loop wrappers
+are no longer used.
 
-# !! WORK IN PROGRESS !!
+## Docker (recommended)
 
+The Docker host must be Linux, with a working Bluetooth adapter, BlueZ and the
+system D-Bus running. Docker Desktop on macOS/Windows does not expose a host
+Linux Bluetooth adapter to this container.
 
-I have a rather annoyingly common situation. I have a set of H613E Govee BLE lights. I love them dearly, except I despise their manufacturer. Govee's app is slow, mobile only with no pc build, clunky, bloated, and full to the absolute brim with advertisements for their other products. Also, they refuse to release an official BLE bridge. Hence:
+1. Clone the repository and enter it.
+2. Keep the Govee MAC in `config.json`, or copy `.env.example` to `.env`
+   and set `GOVEE_MAC`.
+3. Build and start:
 
-### Why does this exist?
-I want my lights to turn on and off. And I want to change their colour. But I don't want to go through my phone and through some stupid app that takes way too long to connect to do so.
+```sh
+docker compose up -d --build
+docker compose logs -f
+```
 
+The Compose service mounts the host's `/run/dbus` socket read-only and adds
+`NET_ADMIN` and `NET_RAW` for Bluetooth adapter access. It does not use
+`privileged: true`, host networking, `gatttool`, or a container-side Bluetooth
+daemon. The adapter and BlueZ remain on the host.
 
-## To Do:
+The container runs as root because host D-Bus/BlueZ permissions are host-side
+and user-namespace remapping can cause D-Bus authentication failures. With
+Docker user-namespace remapping enabled, consult Bleak's Linux backend
+documentation for `BLEAK_DBUS_AUTH_UID` and set it to the UID that the host
+D-Bus should see. On AppArmor hosts, only add
+`security_opt: [apparmor=unconfined]` if logs explicitly show an AppArmor
+denial against D-Bus; it relaxes container confinement.
 
-- Heartbeat WebSocket
-- Basic Web Auth or perhaps a simpler proprietary system.
-- Perhaps writing a custom BLE library.
-- Nicer interface.
-- Console Colours.
+Override the configured light or port in `.env`:
 
+```dotenv
+GOVEE_MAC=A4:C1:38:F9:07:B2
+GOVEE_CHARACTERISTIC_HANDLE=0x0014
+GOVEE_BLE_TIMEOUT=15
+GOH_PORT=8585
+```
 
-### How do I use it?
-GOH exposes itself on TCP Port 8585. From there, numerous HTTP-based endpoints can be used as either a standalone dashboard, or as an integrative toolset to build your own app upon. You probably know Vue / React. I don't. GO WILD!
+`GOVEE_MAC` is optional when `config.json` already contains `govee_mac`.
+Do not publish this unauthenticated API directly to the Internet.
 
-I plan to create docker dists at some point, wherein you pass in the BLE Iface and it Just Works (TM).
+## Local Python
 
+On a Linux host with BlueZ and D-Bus:
 
+```sh
+python3 -m venv .venv
+. .venv/bin/activate
+python -m pip install -r requirements.txt
+python main.py
+```
 
-I have attempted to keep this light due to the fact I'm going to be running it on a Raspberry PI 3B.
+The service listens on `0.0.0.0:8585` by default. Set `HOST` and `PORT` to
+override the bind address and port.
 
-# API Documentation:
-To begin with, Authentication can be set in the config.json file. If you set "authkey" to nil, then the server will not expect authentication, else, it will expect user auth in the header X-GOH-AUTH.
+## Testing
 
-Furthermore, a toggle function is impossible (for now, unless I personally rewrite the library which I am tempted to do) since govee_api_ble provides no interface for pulling the power state.
+Offline protocol tests do not connect to a light:
 
-## [Auth Not Yet Implemented!]
+```sh
+python -m unittest discover -s tests -v
+```
 
-# Dashboard WebUI is @ /goh/dash/ 
+Inspect the device connection and GATT table without sending a command:
 
----
-### /goh/api/set_power
-#### Method: GET
-Simple endpoint allowing for the setting of the device on and off.
+```sh
+curl -fsS http://127.0.0.1:8585/goh/api/ble_info
+```
 
-Usage: ``http://device:8585/goh/api/set_power?state=[true/false]``
+For Docker, replace the curl URL with the Docker host address and published
+port. Check logs with `docker compose logs -f goveeoverhttp`.
 
-To use this, pass true or false into the request arguments. No square brackets.
+## HTTP API
 
+All original endpoints remain available:
 
----
+| Endpoint | Parameters | Purpose |
+| --- | --- | --- |
+| `GET /healthz` | None | HTTP health check; does not touch Bluetooth |
+| `GET /goh/api/ble_info` | None | Connect and list discovered GATT services/characteristics |
+| `GET /goh/api/set_power` | `state=true` or `state=false` | Set power |
+| `GET /goh/api/set_brightness` | `percent=0..100` | Set brightness |
+| `GET /goh/api/set_colour` | `rgb=R-G-B`, optional `segments=0-1` | Set colour |
 
-### /goh/api/set_colour
-#### Method: GET
-Simple endpoint allowing for the setting of the device's colour.
+Commands return JSON with `ok` and `message`. Invalid input returns HTTP
+400. BLE connection/write errors return HTTP 503.
 
-Usage: ``http://device:8585/goh/api/set_colour?rgb=RGB-VALUES-SEPERATED``
+Examples:
 
-To use this, pass your rgb values seperated by dashes into the args.
+```sh
+curl -fsS 'http://127.0.0.1:8585/goh/api/set_power?state=true'
+curl -fsS 'http://127.0.0.1:8585/goh/api/set_brightness?percent=50'
+curl -fsS 'http://127.0.0.1:8585/goh/api/set_colour?rgb=255-0-0'
+curl -fsS 'http://127.0.0.1:8585/goh/api/set_power?state=false'
+```
 
-Segments are supposed to be supported, but I don't have a light unit capable of running segmented lighting, hence it is untested.
+The dashboard remains at `/`; the API is also available at
+`/goh/api/*`.
 
-## Planned: HTML Colour auto-conversion, 'smooth change' setting, etc.
+## BLE protocol
 
+The custom adapter retains the legacy 20-byte Govee command packet:
 
----
+- `0x33 0x01`: power
+- `0x33 0x04`: brightness
+- `0x33 0x05`: colour
+- Byte 19: XOR of bytes 0-18
+- Default writable characteristic handle: `0x0014`
 
-### /goh/api/set_brightness
-#### Method: GET
-Simple endpoint allowing for the setting of the device's brightness.
+The adapter discovers the writable GATT characteristic by handle on each
+connection and selects write-with-response when supported, falling back to
+write-without-response. It does not assume the old `gatttool` utility exists.
 
-Usage: ``http://device:8585/goh/api/set_brightness?percent=[0-100]``
+**Model compatibility is not guaranteed.** The old library documented H6127,
+H6139 and H6159. Its packet format is retained for continuity, but each device
+model/firmware needs a real-device test. `ble_info` is read-only and should be
+run before sending commands. Use the light's actual advertising address, not a
+guessed/static MAC.
 
-To use this, pass your brightness amount as a 0-100 number.
+## Configuration
 
+`config.json`:
 
----
+```json
+{
+  "govee_mac": "A4:C1:38:F9:07:B2",
+  "characteristic_handle": "0x0014",
+  "ble_timeout": 15
+}
+```
+
+Environment variables override the JSON values:
+
+- `GOVEE_MAC`
+- `GOVEE_CHARACTERISTIC_HANDLE`
+- `GOVEE_BLE_TIMEOUT` (1-120 seconds)
+- `GOH_CONFIG` (alternate config path)
+- `HOST`, `PORT`, `LOG_LEVEL`
