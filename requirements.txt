@@ -1,3 +1,6 @@
+# BLE transport and Linux BlueZ D-Bus client
 bleak>=1,<4
+
+# ASGI HTTP API and server
 quart>=0.19,<1
 uvicorn[standard]>=0.30,<1
