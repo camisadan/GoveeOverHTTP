@@ -1,3 +1,3 @@
-govee_api_ble
-quart
-uvicorn
+bleak>=0.22,<2
+quart>=0.19,<1
+uvicorn[standard]>=0.30,<1
