@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 from pathlib import Path
 from typing import Any
 
@@ -15,7 +16,9 @@ from core.ble import GoveeBLE, GoveeBLEError
 
 BASE_DIR = Path(__file__).resolve().parent
 STATIC_DIR = BASE_DIR / "static"
-CONFIG_FILE = Path(os.getenv("GOH_CONFIG", str(BASE_DIR / "config.json")))
+DEFAULT_CONFIG_FILE = BASE_DIR / "config.json"
+CONFIG_FILE = Path(os.getenv("GOH_CONFIG", str(DEFAULT_CONFIG_FILE)))
+MAC_PATTERN = re.compile(r"^(?:[0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$")
 
 logging.basicConfig(
     level=os.getenv("LOG_LEVEL", "INFO").upper(),
@@ -24,16 +27,28 @@ logging.basicConfig(
 logger = logging.getLogger("goveeoverhttp")
 
 
+def save_config(config: dict[str, Any]) -> None:
+    """Persist settings to the configured writable data path."""
+    CONFIG_FILE.parent.mkdir(parents=True, exist_ok=True)
+    temporary_file = CONFIG_FILE.with_name(CONFIG_FILE.name + ".tmp")
+    temporary_file.write_text(
+        json.dumps(config, indent=4) + "\n",
+        encoding="utf-8",
+    )
+    temporary_file.replace(CONFIG_FILE)
+
+
 def load_config() -> dict[str, Any]:
-    """Load JSON config, allowing environment variables to override it."""
+    """Load persistent settings, seeding them from the repository config."""
+    source_file = CONFIG_FILE if CONFIG_FILE.exists() else DEFAULT_CONFIG_FILE
     config: dict[str, Any] = {}
-    if CONFIG_FILE.exists():
+    if source_file.exists():
         try:
-            loaded = json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
+            loaded = json.loads(source_file.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError) as exc:
-            raise RuntimeError(f"Could not read {CONFIG_FILE}: {exc}") from exc
+            raise RuntimeError(f"Could not read {source_file}: {exc}") from exc
         if not isinstance(loaded, dict):
-            raise RuntimeError(f"{CONFIG_FILE} must contain a JSON object")
+            raise RuntimeError(f"{source_file} must contain a JSON object")
         config = loaded
 
     config["govee_mac"] = os.getenv("GOVEE_MAC") or config.get("govee_mac", "")
@@ -43,7 +58,18 @@ def load_config() -> dict[str, Any]:
     config["ble_timeout"] = os.getenv("GOVEE_BLE_TIMEOUT") or str(
         config.get("ble_timeout", "15")
     )
+
+    if not CONFIG_FILE.exists() and CONFIG_FILE != DEFAULT_CONFIG_FILE:
+        save_config(config)
     return config
+
+
+def create_device(address: str) -> GoveeBLE:
+    handle = int(str(CONFIG.get("characteristic_handle", "0x0014")), 0)
+    timeout = float(CONFIG.get("ble_timeout", "15"))
+    if not 1 <= timeout <= 120:
+        raise ValueError("GOVEE_BLE_TIMEOUT must be between 1 and 120 seconds")
+    return GoveeBLE(address, characteristic_handle=handle, timeout=timeout)
 
 
 CONFIG = load_config()
@@ -53,12 +79,7 @@ device: GoveeBLE | None = None
 try:
     mac = str(CONFIG.get("govee_mac", "")).strip()
     if mac:
-        handle_value = CONFIG.get("characteristic_handle", "0x0014")
-        handle = int(str(handle_value), 0)
-        timeout = float(CONFIG.get("ble_timeout", "15"))
-        if not 1 <= timeout <= 120:
-            raise ValueError("GOVEE_BLE_TIMEOUT must be between 1 and 120 seconds")
-        device = GoveeBLE(mac, characteristic_handle=handle, timeout=timeout)
+        device = create_device(mac)
 except (TypeError, ValueError) as exc:
     raise RuntimeError(f"Invalid Govee configuration: {exc}") from exc
 
@@ -66,7 +87,7 @@ except (TypeError, ValueError) as exc:
 def get_device() -> GoveeBLE:
     if device is None:
         raise GoveeBLEError(
-            "No Govee address configured. Set govee_mac in config.json or GOVEE_MAC."
+            "No Govee address configured. Set govee_mac in config.json or the dashboard."
         )
     return device
 
@@ -133,6 +154,52 @@ async def health():
             "ok": True,
             "service": "GoveeOverHTTP",
             "configured": device is not None,
+        }
+    )
+
+
+@app.get("/goh/api/device")
+async def get_device_config():
+    return jsonify(
+        {
+            "ok": True,
+            "address": device.address if device is not None else CONFIG.get("govee_mac", ""),
+            "connected": device.connected if device is not None else False,
+        }
+    )
+
+
+@app.put("/goh/api/device")
+async def update_device_config():
+    global device
+
+    payload = await request.get_json(silent=True)
+    address = payload.get("address") if isinstance(payload, dict) else None
+    if not isinstance(address, str) or not MAC_PATTERN.fullmatch(address.strip()):
+        return error_response("Please provide a Bluetooth MAC address (AA:BB:CC:DD:EE:FF).", 400)
+
+    address = address.strip().upper()
+    updated_config = dict(CONFIG)
+    updated_config["govee_mac"] = address
+    try:
+        save_config(updated_config)
+        if device is None:
+            device = create_device(address)
+        else:
+            await device.set_address(address)
+    except (OSError, TypeError, ValueError) as exc:
+        logger.exception("Could not update Govee device configuration")
+        return error_response(f"Could not save device configuration: {exc}", 500)
+
+    CONFIG.clear()
+    CONFIG.update(updated_config)
+    logger.info("Govee target changed to %s", address)
+    return jsonify(
+        {
+            "ok": True,
+            "address": address,
+            "connected": device.connected,
+            "message": f"Target device set to {address}.",
         }
     )
 
