@@ -101,7 +101,7 @@ def encode_color(rgb: Sequence[int], segments: Sequence[int] | None = None) -> b
 
 
 class GoveeBLE:
-    """Small async BLE client for the Govee 0x33 command protocol."""
+    """Persistent async BLE client for the Govee 0x33 command protocol."""
 
     def __init__(
         self,
@@ -109,55 +109,113 @@ class GoveeBLE:
         characteristic_handle: int = 0x0014,
         timeout: float = 15.0,
     ) -> None:
-        self.address = address.strip()
+        self.address = address.strip().upper()
         self.characteristic_handle = characteristic_handle
         self.timeout = timeout
-        self._write_lock = asyncio.Lock()
+        self._lock = asyncio.Lock()
+        self._client: BleakClient | None = None
+        self._characteristic = None
+        self._write_response = True
+
+    @property
+    def connected(self) -> bool:
+        return bool(self._client and self._client.is_connected)
+
+    def _on_disconnect(self, client: BleakClient) -> None:
+        if self._client is client:
+            self._client = None
+            self._characteristic = None
+
+    async def _disconnect_locked(self) -> None:
+        client = self._client
+        self._client = None
+        self._characteristic = None
+        if client is not None and client.is_connected:
+            try:
+                await client.disconnect()
+            except (BleakError, OSError):
+                pass
+
+    async def _ensure_connected_locked(self) -> BleakClient:
+        if self._client is not None and self._client.is_connected:
+            return self._client
+
+        await self._disconnect_locked()
+        client: BleakClient | None = None
+        try:
+            client = BleakClient(
+                self.address,
+                timeout=self.timeout,
+                disconnected_callback=self._on_disconnect,
+            )
+            await client.connect()
+            if not client.is_connected:
+                raise GoveeBLEError(f"BLE connection to {self.address} did not stay connected")
+
+            characteristic = None
+            writable_handles: list[str] = []
+            for service in client.services:
+                for candidate in service.characteristics:
+                    properties = candidate.properties
+                    if "write" in properties or "write-without-response" in properties:
+                        writable_handles.append(
+                            f"0x{candidate.handle:04X} ({candidate.uuid})"
+                        )
+                    if candidate.handle == self.characteristic_handle:
+                        characteristic = candidate
+
+            if characteristic is None:
+                available = ", ".join(writable_handles) or "none"
+                raise GoveeBLEError(
+                    f"Writable characteristic handle 0x{self.characteristic_handle:04X} "
+                    f"was not found on {self.address}. Writable handles: {available}"
+                )
+
+            properties = characteristic.properties
+            if "write" in properties:
+                self._write_response = True
+            elif "write-without-response" in properties:
+                self._write_response = False
+            else:
+                raise GoveeBLEError(
+                    f"Characteristic 0x{self.characteristic_handle:04X} is not writable"
+                )
+
+            self._client = client
+            self._characteristic = characteristic
+            return client
+        except GoveeBLEError:
+            if client is not None and client.is_connected:
+                await client.disconnect()
+            raise
+        except (BleakError, OSError, asyncio.TimeoutError) as exc:
+            if client is not None and client.is_connected:
+                try:
+                    await client.disconnect()
+                except (BleakError, OSError):
+                    pass
+            raise GoveeBLEError(f"BLE connection failed for {self.address}: {exc}") from exc
 
     async def _write(self, packet: bytes) -> None:
-        async with self._write_lock:
+        async with self._lock:
             try:
-                async with BleakClient(self.address, timeout=self.timeout) as client:
-                    characteristic = None
-                    writable_handles: list[str] = []
-
-                    for service in client.services:
-                        for candidate in service.characteristics:
-                            properties = candidate.properties
-                            if "write" in properties or "write-without-response" in properties:
-                                writable_handles.append(
-                                    f"0x{candidate.handle:04X} ({candidate.uuid})"
-                                )
-                            if candidate.handle == self.characteristic_handle:
-                                characteristic = candidate
-
-                    if characteristic is None:
-                        available = ", ".join(writable_handles) or "none"
-                        raise GoveeBLEError(
-                            f"Writable characteristic handle 0x{self.characteristic_handle:04X} "
-                            f"was not found on {self.address}. Writable handles: {available}"
-                        )
-
-                    properties = characteristic.properties
-                    if "write" in properties:
-                        response = True
-                    elif "write-without-response" in properties:
-                        response = False
-                    else:
-                        raise GoveeBLEError(
-                            f"Characteristic 0x{self.characteristic_handle:04X} is not writable"
-                        )
-
-                    await client.write_gatt_char(characteristic, packet, response=response)
+                client = await self._ensure_connected_locked()
+                await client.write_gatt_char(
+                    self._characteristic,
+                    packet,
+                    response=self._write_response,
+                )
             except GoveeBLEError:
                 raise
             except (BleakError, OSError, asyncio.TimeoutError) as exc:
+                await self._disconnect_locked()
                 raise GoveeBLEError(f"BLE write failed for {self.address}: {exc}") from exc
 
     async def describe(self) -> dict[str, object]:
-        """Connect and report GATT services without sending a command."""
-        try:
-            async with BleakClient(self.address, timeout=self.timeout) as client:
+        """Connect once and report GATT services without sending a command."""
+        async with self._lock:
+            try:
+                client = await self._ensure_connected_locked()
                 services = []
                 for service in client.services:
                     characteristics = []
@@ -182,8 +240,25 @@ class GoveeBLE:
                     "target_handle": self.characteristic_handle,
                     "services": services,
                 }
-        except (BleakError, OSError, asyncio.TimeoutError) as exc:
-            raise GoveeBLEError(f"BLE inspection failed for {self.address}: {exc}") from exc
+            except GoveeBLEError:
+                raise
+            except (BleakError, OSError, asyncio.TimeoutError) as exc:
+                await self._disconnect_locked()
+                raise GoveeBLEError(f"BLE inspection failed for {self.address}: {exc}") from exc
+
+    async def set_address(self, address: str) -> None:
+        """Switch target device, closing the previous connection first."""
+        normalized = address.strip().upper()
+        if normalized == self.address:
+            return
+        async with self._lock:
+            await self._disconnect_locked()
+            self.address = normalized
+
+    async def close(self) -> None:
+        """Explicitly close the persistent connection."""
+        async with self._lock:
+            await self._disconnect_locked()
 
     async def set_power(self, state: bool) -> None:
         await self._write(encode_power(state))
