@@ -36,7 +36,7 @@ def load_config() -> dict[str, Any]:
             raise RuntimeError(f"{CONFIG_FILE} must contain a JSON object")
         config = loaded
 
-    config["govee_mac"] = os.getenv("GOVEE_MAC", config.get("govee_mac", ""))
+    config["govee_mac"] = os.getenv("GOVEE_MAC") or config.get("govee_mac", "")
     config["characteristic_handle"] = os.getenv(
         "GOVEE_CHARACTERISTIC_HANDLE",
         str(config.get("characteristic_handle", "0x0014")),
