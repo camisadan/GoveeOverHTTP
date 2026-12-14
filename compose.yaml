@@ -15,11 +15,12 @@ services:
       PORT: "8585"
       LOG_LEVEL: "${LOG_LEVEL:-INFO}"
       GOVEE_MAC: "${GOVEE_MAC:-}"
+      GOH_CONFIG: "/data/config.json"
       GOVEE_CHARACTERISTIC_HANDLE: "${GOVEE_CHARACTERISTIC_HANDLE:-}"
       GOVEE_BLE_TIMEOUT: "${GOVEE_BLE_TIMEOUT:-}"
       DBUS_SYSTEM_BUS_ADDRESS: "unix:path=/run/dbus/system_bus_socket"
     volumes:
-      - ./config.json:/app/config.json:ro
+      - goh-data:/data
       - /run/dbus:/run/dbus:ro
 
     healthcheck:
@@ -28,3 +29,6 @@ services:
       timeout: 3s
       retries: 3
       start_period: 10s
+
+volumes:
+  goh-data:
