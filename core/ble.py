@@ -148,6 +148,34 @@ class GoveeBLE:
 
                 await client.write_gatt_char(characteristic, packet, response=response)
 
+    async def describe(self) -> dict[str, object]:
+        """Connect and report GATT services without sending a command."""
+        async with BleakClient(self.address, timeout=self.timeout) as client:
+            services = []
+            for service in client.services:
+                characteristics = []
+                for characteristic in service.characteristics:
+                    characteristics.append(
+                        {
+                            "uuid": characteristic.uuid,
+                            "handle": characteristic.handle,
+                            "properties": list(characteristic.properties),
+                        }
+                    )
+                services.append(
+                    {
+                        "uuid": service.uuid,
+                        "handle": service.handle,
+                        "characteristics": characteristics,
+                    }
+                )
+            return {
+                "address": self.address,
+                "connected": bool(client.is_connected),
+                "target_handle": self.characteristic_handle,
+                "services": services,
+            }
+
     async def set_power(self, state: bool) -> None:
         await self._write(encode_power(state))
 
