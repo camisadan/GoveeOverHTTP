@@ -100,7 +100,10 @@ port. Check logs with `docker compose logs -f goveeoverhttp`.
 
 ## HTTP API
 
-The dashboard includes a Bluetooth MAC selector. `GET /goh/api/device`
+The dashboard includes an interactive HSV colour picker with a hue wheel,
+saturation/brightness square, hex entry and RGB readout. Colour changes are
+debounced before being sent to the light. The dashboard also includes a
+Bluetooth MAC selector. `GET /goh/api/device`
 returns the current target and `PUT /goh/api/device` with JSON
 `{"address":"AA:BB:CC:DD:EE:FF"}` changes and persists it without restarting.
 The BLE connection is held open between commands, with reconnect on link loss.
