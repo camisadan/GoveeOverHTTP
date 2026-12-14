@@ -75,10 +75,6 @@ class PacketEncodingTests(unittest.TestCase):
             encode_brightness(True)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class FakeCharacteristic:
     handle = 0x0014
     uuid = "00010203-0405-0607-0809-0a0b0c0d2b11"
@@ -155,3 +151,7 @@ class PersistentConnectionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(new_client.connect_count, 1)
         self.assertEqual(client_factory.call_count, 2)
         self.assertEqual(light.address, "11:22:33:44:55:66")
+
+
+if __name__ == "__main__":
+    unittest.main()
