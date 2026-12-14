@@ -37,6 +37,9 @@ jobs:
       - name: Run packet tests
         run: python -m unittest discover -s tests -v
 
+      - name: Check dashboard JavaScript syntax
+        run: node --check static/app.js
+
       - name: Validate Compose configuration
         run: docker compose config --quiet
 
