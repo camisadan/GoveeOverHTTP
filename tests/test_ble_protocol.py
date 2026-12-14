@@ -77,3 +77,81 @@ class PacketEncodingTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class FakeCharacteristic:
+    handle = 0x0014
+    uuid = "00010203-0405-0607-0809-0a0b0c0d2b11"
+    properties = ["write"]
+
+
+class FakeService:
+    uuid = "0000fff0-0000-1000-8000-00805f9b34fb"
+    handle = 1
+    characteristics = [FakeCharacteristic()]
+
+
+class FakeBleakClient:
+    def __init__(self, address, **kwargs):
+        self.address = address
+        self.services = [FakeService()]
+        self.connect_count = 0
+        self.disconnect_count = 0
+        self.writes = []
+        self.is_connected = False
+
+    async def connect(self):
+        self.connect_count += 1
+        self.is_connected = True
+
+    async def disconnect(self):
+        self.disconnect_count += 1
+        self.is_connected = False
+
+    async def write_gatt_char(self, characteristic, data, response=True):
+        self.writes.append((characteristic, data, response))
+
+
+class PersistentConnectionTests(unittest.IsolatedAsyncioTestCase):
+    async def test_reuses_connection_for_multiple_commands(self) -> None:
+        from unittest.mock import patch
+
+        from core.ble import GoveeBLE
+
+        client = FakeBleakClient("AA:BB:CC:DD:EE:FF")
+        with patch("core.ble.BleakClient", return_value=client) as client_factory:
+            light = GoveeBLE("AA:BB:CC:DD:EE:FF")
+            await light.set_power(True)
+            await light.set_brightness(50)
+            await light.set_color((255, 0, 0))
+
+            self.assertEqual(client_factory.call_count, 1)
+            self.assertEqual(client.connect_count, 1)
+            self.assertEqual(len(client.writes), 3)
+            self.assertTrue(light.connected)
+
+            await light.close()
+
+        self.assertEqual(client.disconnect_count, 1)
+        self.assertFalse(light.connected)
+
+    async def test_switching_address_disconnects_old_device(self) -> None:
+        from unittest.mock import patch
+
+        from core.ble import GoveeBLE
+
+        old_client = FakeBleakClient("AA:BB:CC:DD:EE:FF")
+        new_client = FakeBleakClient("11:22:33:44:55:66")
+        with patch(
+            "core.ble.BleakClient",
+            side_effect=(old_client, new_client),
+        ) as client_factory:
+            light = GoveeBLE("AA:BB:CC:DD:EE:FF")
+            await light.set_power(True)
+            await light.set_address("11:22:33:44:55:66")
+            await light.set_power(False)
+
+        self.assertEqual(old_client.disconnect_count, 1)
+        self.assertEqual(new_client.connect_count, 1)
+        self.assertEqual(client_factory.call_count, 2)
+        self.assertEqual(light.address, "11:22:33:44:55:66")
