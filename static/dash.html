@@ -48,11 +48,33 @@
                 </div>
 
 
-                <div class="mt-3">
-                    <label for="colourPicker" class="form-label">Colour</label>
-                    <input class="form-control form-control-color" type="color" id="colourPicker" value="#0b0b0b"
-                        title="Choose your colour">
-                    <p class="my-3">Click this box to open the colour picker.</p>
+                <div class="mt-4">
+                    <label class="form-label" for="colourHex">Colour</label>
+                    <div class="colour-picker-card">
+                        <div class="colour-picker-visual" aria-label="Colour picker">
+                            <button class="hue-wheel" id="hueWheel" type="button" role="slider"
+                                aria-label="Hue" aria-valuemin="0" aria-valuemax="359" aria-valuenow="0"
+                                aria-valuetext="Red" title="Choose hue">
+                                <span class="hue-wheel-knob" id="hueKnob"></span>
+                            </button>
+                            <div class="sv-plane" id="svPlane" role="slider" tabindex="0"
+                                aria-label="Saturation and brightness" aria-valuemin="0" aria-valuemax="100"
+                                aria-valuenow="100" aria-valuetext="Full saturation, full brightness"
+                                title="Choose saturation and brightness">
+                                <span class="sv-knob" id="svKnob"></span>
+                            </div>
+                        </div>
+                        <div class="colour-picker-values">
+                            <div class="colour-swatch" id="colourSwatch" aria-label="Selected colour"></div>
+                            <div class="colour-hex-field">
+                                <label for="colourHex" class="form-label mb-1">Hex</label>
+                                <input class="form-control form-control-sm font-monospace" id="colourHex"
+                                    type="text" value="#0B0B0B" maxlength="7" spellcheck="false"
+                                    autocomplete="off" aria-label="Hex colour value">
+                            </div>
+                            <div class="colour-rgb" id="rgbValue">RGB 11, 11, 11</div>
+                        </div>
+                    </div>
                 </div>
 
             </div>
