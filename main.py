@@ -37,13 +37,11 @@ def load_config() -> dict[str, Any]:
         config = loaded
 
     config["govee_mac"] = os.getenv("GOVEE_MAC") or config.get("govee_mac", "")
-    config["characteristic_handle"] = os.getenv(
-        "GOVEE_CHARACTERISTIC_HANDLE",
-        str(config.get("characteristic_handle", "0x0014")),
+    config["characteristic_handle"] = os.getenv("GOVEE_CHARACTERISTIC_HANDLE") or str(
+        config.get("characteristic_handle", "0x0014")
     )
-    config["ble_timeout"] = os.getenv(
-        "GOVEE_BLE_TIMEOUT",
-        str(config.get("ble_timeout", "15")),
+    config["ble_timeout"] = os.getenv("GOVEE_BLE_TIMEOUT") or str(
+        config.get("ble_timeout", "15")
     )
     return config
 
