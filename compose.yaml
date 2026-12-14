@@ -1,0 +1,19 @@
+services:
+  goveeoverhttp:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: goveeoverhttp
+    restart: unless-stopped
+    ports:
+      - "${GOH_PORT:-8585}:8585"
+    environment:
+      HOST: "0.0.0.0"
+      PORT: "8585"
+      GOVEE_MAC: "${GOVEE_MAC:-}"
+      GOVEE_CHARACTERISTIC_HANDLE: "${GOVEE_CHARACTERISTIC_HANDLE:-0x0014}"
+      GOVEE_BLE_TIMEOUT: "${GOVEE_BLE_TIMEOUT:-15}"
+      DBUS_SYSTEM_BUS_ADDRESS: "unix:path=/run/dbus/system_bus_socket"
+    volumes:
+      - ./config.json:/app/config.json:ro
+      - /run/dbus/system_bus_socket:/run/dbus/system_bus_socket:ro
