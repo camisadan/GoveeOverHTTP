@@ -1,5 +1,6 @@
 services:
   goveeoverhttp:
+    image: ghcr.io/camisadan/goveeoverhttp:latest
     build:
       context: .
       dockerfile: Dockerfile
